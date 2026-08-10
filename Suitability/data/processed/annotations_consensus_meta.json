@@ -1,0 +1,87 @@
+{
+  "method": "mean",
+  "raters": [
+    "gpt4o",
+    "gemini"
+  ],
+  "gpt4o_source": "Suitability/data/processed/annotations_gpt4o.csv",
+  "gemini_source": "Suitability/data/processed/annotations_gemini.csv",
+  "n_items": 19535,
+  "zscore_grouping_source": "Suitability/data/processed/annotations_consensus_zscored.csv",
+  "excluded_capabilities": [
+    {
+      "column": "Inhibitory Control",
+      "acronym": "AaIC"
+    },
+    {
+      "column": "Prospective Memory",
+      "acronym": "ProsM"
+    }
+  ],
+  "retained_capabilities": [
+    {
+      "column": "Causal Reasoning",
+      "acronym": "CR"
+    },
+    {
+      "column": "Cognitive Flexibility",
+      "acronym": "CF"
+    },
+    {
+      "column": "Emotion Perception and Empathy",
+      "acronym": "EPaE"
+    },
+    {
+      "column": "Episodic Memory",
+      "acronym": "EM"
+    },
+    {
+      "column": "Functional Perception",
+      "acronym": "FP"
+    },
+    {
+      "column": "Language",
+      "acronym": "L"
+    },
+    {
+      "column": "Mental Simulation",
+      "acronym": "MS"
+    },
+    {
+      "column": "Metacognition",
+      "acronym": "MC"
+    },
+    {
+      "column": "Object Permanence",
+      "acronym": "OP"
+    },
+    {
+      "column": "Perception and Pattern Recognition",
+      "acronym": "PaPR"
+    },
+    {
+      "column": "Planning",
+      "acronym": "P"
+    },
+    {
+      "column": "Procedural Memory",
+      "acronym": "ProcM"
+    },
+    {
+      "column": "Semantic Memory",
+      "acronym": "SM"
+    },
+    {
+      "column": "Spatial Reasoning and Navigation",
+      "acronym": "SRaN"
+    },
+    {
+      "column": "Theory of Mind",
+      "acronym": "ToM"
+    },
+    {
+      "column": "Working Memory",
+      "acronym": "WM"
+    }
+  ]
+}

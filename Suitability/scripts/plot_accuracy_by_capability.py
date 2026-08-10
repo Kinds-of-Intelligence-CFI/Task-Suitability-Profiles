@@ -113,7 +113,7 @@ def main():
     parser = argparse.ArgumentParser(description="Plot mean accuracy by capability")
     parser.add_argument("--results", required=True, help="Path to results CSV")
     parser.add_argument("--annotations", required=True, help="Path to annotations CSV")
-    parser.add_argument("--abilities", default="config/abilities.csv", help="Path to abilities CSV")
+    parser.add_argument("--abilities", default=str(Path(__file__).parent.parent / "config" / "abilities.csv"), help="Path to abilities CSV")
     parser.add_argument("--output", default="figures/accuracy_by_capability.png", help="Output path")
     parser.add_argument("--title", default="Mean Accuracy by Capability", help="Plot title")
     args = parser.parse_args()

@@ -1,0 +1,90 @@
+{
+  "Social Cognition": {
+    "members": [
+      "Emotion Perception and Empathy",
+      "Theory of Mind"
+    ],
+    "acronyms": [
+      "EPaE",
+      "ToM"
+    ],
+    "size": 2
+  },
+  "Instrumental Reasoning": {
+    "members": [
+      "Causal Reasoning",
+      "Functional Perception"
+    ],
+    "acronyms": [
+      "CR",
+      "FP"
+    ],
+    "size": 2
+  },
+  "Language": {
+    "members": [
+      "Language"
+    ],
+    "acronyms": [
+      "L"
+    ],
+    "size": 1
+  },
+  "Semantic Memory": {
+    "members": [
+      "Semantic Memory"
+    ],
+    "acronyms": [
+      "SM"
+    ],
+    "size": 1
+  },
+  "Information Integration & Control": {
+    "members": [
+      "Cognitive Flexibility",
+      "Metacognition",
+      "Perception and Pattern Recognition",
+      "Working Memory"
+    ],
+    "acronyms": [
+      "CF",
+      "MC",
+      "PaPR",
+      "WM"
+    ],
+    "size": 4
+  },
+  "Action Planning & Simulation": {
+    "members": [
+      "Mental Simulation",
+      "Planning",
+      "Procedural Memory",
+      "Spatial Reasoning and Navigation"
+    ],
+    "acronyms": [
+      "MS",
+      "P",
+      "ProcM",
+      "SRaN"
+    ],
+    "size": 4
+  },
+  "Episodic Memory": {
+    "members": [
+      "Episodic Memory"
+    ],
+    "acronyms": [
+      "EM"
+    ],
+    "size": 1
+  },
+  "Object Permanence": {
+    "members": [
+      "Object Permanence"
+    ],
+    "acronyms": [
+      "OP"
+    ],
+    "size": 1
+  }
+}

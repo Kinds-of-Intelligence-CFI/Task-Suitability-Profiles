@@ -315,6 +315,7 @@ def build_population_model(
     tau: float = 1.0,
     normalize: bool = False,
     fix_kappa: bool = True,
+    pool_capabilities: bool = True,
 ) -> pm.Model:
     """
     Build a hierarchical population IRT model for multiple participants.
@@ -323,6 +324,20 @@ def build_population_model(
     distribution (partial pooling). This is appropriate when participants complete
     a short battery where individual posteriors would be too wide without borrowing
     strength across individuals.
+
+    The single intercept ``alpha`` is shared across all participants. This is the
+    "shared-intercept anchor": because soft-min pooling is shift-equivariant, a free
+    per-agent intercept lets each agent's overall capability level slide unidentified
+    against its own intercept. Tying one intercept across agents removes that freedom
+    and identifies each agent's level *relative to the others* — which is exactly what
+    between-agent ranking (e.g. suitability) needs.
+
+    ``pool_capabilities`` controls the capability prior:
+      - True  (default): hierarchical / partial-pooled c via mu_pop, sigma_pop.
+      - False: independent c per participant, c[n,k] ~ Normal(mu_c, sigma_c), with NO
+        pooling across agents. Use this for a small set of *distinct, non-exchangeable*
+        systems (e.g. named LLMs) where shrinking their capabilities toward a common
+        mean is undesirable; the shared intercept still provides the level anchor.
 
     Model structure:
         Population level:
@@ -379,18 +394,23 @@ def build_population_model(
     coords = {"participant": participant_names, "capability": capability_cols}
 
     with pm.Model(coords=coords) as model:
-        # --- Population hyperpriors ---
-        mu_pop = pm.Normal("mu_pop", mu=mu_c, sigma=sigma_c, dims="capability")
-        sigma_pop = pm.HalfNormal("sigma_pop", sigma=sigma_pop_sd, dims="capability")
-
-        # --- Individual capabilities (non-centered) ---
-        c_offset = pm.Normal(
-            "c_offset", mu=0.0, sigma=1.0, dims=("participant", "capability")
-        )
-        c = pm.Deterministic(
-            "c", mu_pop[None, :] + sigma_pop[None, :] * c_offset,
-            dims=("participant", "capability"),
-        )
+        if pool_capabilities:
+            # --- Population hyperpriors (partial pooling across participants) ---
+            mu_pop = pm.Normal("mu_pop", mu=mu_c, sigma=sigma_c, dims="capability")
+            sigma_pop = pm.HalfNormal("sigma_pop", sigma=sigma_pop_sd, dims="capability")
+            # --- Individual capabilities (non-centered) ---
+            c_offset = pm.Normal(
+                "c_offset", mu=0.0, sigma=1.0, dims=("participant", "capability")
+            )
+            c = pm.Deterministic(
+                "c", mu_pop[None, :] + sigma_pop[None, :] * c_offset,
+                dims=("participant", "capability"),
+            )
+        else:
+            # --- Independent capabilities per participant (no pooling) ---
+            c = pm.Normal(
+                "c", mu=mu_c, sigma=sigma_c, dims=("participant", "capability")
+            )
         theta = pm.Deterministic("theta", pm.math.exp(c), dims=("participant", "capability"))
 
         # Discrimination weights (shared across participants)

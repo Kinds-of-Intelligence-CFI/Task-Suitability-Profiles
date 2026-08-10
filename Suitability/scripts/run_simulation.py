@@ -24,12 +24,12 @@ def main():
     parser = argparse.ArgumentParser(description="Simulate agent performance data")
     parser.add_argument(
         "--abilities",
-        default="config/abilities.csv",
+        default=str(Path(__file__).parent.parent / "config" / "abilities.csv"),
         help="Path to abilities definition file",
     )
     parser.add_argument(
         "--annotations",
-        default="data/processed/annotations.csv",
+        default="Suitability/data/processed/annotations_consensus.csv",
         help="Path to item annotations file",
     )
     parser.add_argument(

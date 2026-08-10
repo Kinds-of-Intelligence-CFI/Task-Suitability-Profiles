@@ -101,12 +101,12 @@ def main():
     )
     parser.add_argument(
         "--annotations",
-        default="data/processed/annotations.csv",
+        default="Suitability/data/processed/annotations_consensus.csv",
         help="Path to annotations CSV",
     )
     parser.add_argument(
         "--abilities",
-        default="config/abilities.csv",
+        default=str(Path(__file__).parent.parent / "config" / "abilities.csv"),
         help="Path to abilities definition CSV",
     )
     parser.add_argument(

@@ -360,21 +360,34 @@ def load_performance_data(
     )
     results_df = pd.read_csv(results_path)
 
+    # Normalise dataset_name for joining: the annotation and results files have
+    # historically disagreed on capitalisation/whitespace (e.g. annotations use
+    # "Abstract_Narrative_Understanding" while results use the lowercase form),
+    # which silently dropped a whole benchmark from a case-sensitive inner join.
+    # Join on a normalised key but keep the annotation's canonical dataset_name.
+    annotations_df = annotations_df.copy()
+    results_df = results_df.copy()
+    annotations_df["_ds_key"] = annotations_df["dataset_name"].astype(str).str.strip().str.lower()
+    results_df["_ds_key"] = results_df["dataset_name"].astype(str).str.strip().str.lower()
+    # Drop the results-side dataset_name so the annotation's canonical name survives.
+    results_df = results_df.drop(columns=["dataset_name"])
+
     # Deduplicate results: keep the row with a valid score if one exists, else first occurrence
     n_before = len(results_df)
     results_df = results_df.sort_values(score_col, na_position="last").drop_duplicates(
-        subset=["dataset_name", "sample_id"], keep="first"
+        subset=["_ds_key", "sample_id"], keep="first"
     )
     n_dropped = n_before - len(results_df)
     if n_dropped > 0:
         print(f"    Note: dropped {n_dropped} duplicate result rows (kept highest score per item)")
 
-    # Merge on identifiers
+    # Merge on identifiers (normalised dataset key + sample id)
     merged = annotations_df.merge(
         results_df,
-        on=["dataset_name", "sample_id"],
+        on=["_ds_key", "sample_id"],
         how="inner",
     )
+    merged = merged.drop(columns=["_ds_key"])
 
     # Create composite index
     merged["composite_id"] = (

@@ -210,7 +210,12 @@ logs/
 # Versioned annotation outputs
 Benchmarks/Annotated_Benchmarks/**/annotations/
 Benchmarks/Annotations/combined_outputs/
-/Suitability/data/results
+
+# Inference outputs: ignore everything except the pre-computed production fits
+# (shared-intercept, soft-min tau=1) that the READMEs' quick-start examples rely on.
+/Suitability/data/results/*
+!/Suitability/data/results/llm_shared_tau1_*.nc
+!/Suitability/data/results/llm_shared_tau1_*_meta.json
 
 # Claude
 CLAUDE.md

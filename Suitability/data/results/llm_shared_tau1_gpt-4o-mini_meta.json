@@ -1,0 +1,13 @@
+{
+  "capability_cols": [
+    "Social Cognition",
+    "Instrumental Reasoning",
+    "Language",
+    "Semantic Memory",
+    "Information Integration & Control",
+    "Action Planning & Simulation",
+    "Episodic Memory",
+    "Object Permanence"
+  ],
+  "agent_name": "gpt-4o-mini"
+}

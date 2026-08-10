@@ -28,18 +28,28 @@ def standardize_capability_names(names: List[str]) -> List[str]:
 def validate_capability_alignment(
     capability_cols: List[str],
     reference_abilities_df: pd.DataFrame,
-    context: str = ""
+    context: str = "",
+    allow_subset: bool = True,
 ) -> None:
     """
     Validate that capability columns match the reference abilities.
+
+    A capability present in the reference but absent from the data is normal: the
+    production pipeline drops Prospective Memory and Attention and Inhibitory Control
+    after the inter-rater reliability screen, so annotations carry 16 of the 18
+    configured abilities. With allow_subset (the default) that is reported as a notice
+    rather than an error. A capability in the data that is *not* in the reference is
+    always an error — it means the names have diverged.
 
     Args:
         capability_cols: List of capability column names from data
         reference_abilities_df: DataFrame with 'Abilities' column as reference
         context: String to include in error messages for debugging
+        allow_subset: If True, tolerate reference abilities missing from the data
 
     Raises:
-        ValueError: If there are mismatches between columns and reference
+        ValueError: If the data contains unknown capabilities, or (when
+            allow_subset is False) if any reference ability is missing
     """
     reference_abilities = set(reference_abilities_df["Abilities"].tolist())
     data_abilities = set(capability_cols)
@@ -47,15 +57,21 @@ def validate_capability_alignment(
     missing_in_data = reference_abilities - data_abilities
     extra_in_data = data_abilities - reference_abilities
 
+    context_str = f" [{context}]" if context else ""
+
     errors = []
-    if missing_in_data:
+    if missing_in_data and not allow_subset:
         errors.append(f"Missing abilities in data: {missing_in_data}")
     if extra_in_data:
         errors.append(f"Extra abilities in data (not in reference): {extra_in_data}")
 
     if errors:
-        context_str = f" [{context}]" if context else ""
         raise ValueError(f"Capability alignment error{context_str}:\n" + "\n".join(errors))
+
+    if missing_in_data:
+        print(f"  - Note{context_str}: {len(data_abilities)} of "
+              f"{len(reference_abilities)} configured abilities present; not annotated: "
+              f"{', '.join(sorted(missing_in_data))}")
 
 
 def get_capability_order(abilities_df: pd.DataFrame) -> List[str]:

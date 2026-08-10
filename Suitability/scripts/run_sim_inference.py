@@ -28,12 +28,20 @@ from pathlib import Path
 
 warnings.filterwarnings("ignore", category=UserWarning, module="pytensor")
 
-import os, io
+import os
+# Importing pytensor probes the C compiler and prints its output to stderr. Silence that,
+# but redirect to a real file handle rather than io.StringIO: pytensor decodes the probe
+# output using sys.stderr.encoding, which is None on StringIO and raises TypeError.
+# try/finally so a failed import can never leave stderr swallowed.
 _old_stderr = sys.stderr
-sys.stderr = io.StringIO()
-import pytensor  # noqa: F401 — triggers the cl probe; suppress its stderr output
-sys.stderr = _old_stderr
-del _old_stderr
+_devnull = open(os.devnull, "w")
+try:
+    sys.stderr = _devnull
+    import pytensor  # noqa: F401
+finally:
+    sys.stderr = _old_stderr
+    _devnull.close()
+    del _old_stderr, _devnull
 
 import numpy as np
 import pandas as pd
@@ -89,9 +97,9 @@ def main():
     )
 
     # --- Data paths ---
-    parser.add_argument("--abilities", default="config/abilities.csv",
+    parser.add_argument("--abilities", default=str(Path(__file__).parent.parent / "config" / "abilities.csv"),
                         help="Path to abilities definition file")
-    parser.add_argument("--annotations", default="data/processed/annotations.csv",
+    parser.add_argument("--annotations", default="Suitability/data/processed/annotations_consensus.csv",
                         help="Path to item annotations file")
     parser.add_argument("--output", required=True,
                         help="Output base path for inference results (e.g. data/results/sim_normadd)")

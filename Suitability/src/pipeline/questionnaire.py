@@ -29,6 +29,13 @@ DEFAULT_COMPLETION_THRESHOLD = 100  # % completed
 DEFAULT_DURATION_THRESHOLD = 600    # minimum seconds
 DEFAULT_QUIZ_THRESHOLD = 50         # % correct on familiarisation quiz
 
+# Capabilities dropped from every ability matrix, mirroring the inter-rater
+# reliability screen applied to the demand annotations
+# (scripts/build_consensus_annotations.py, default --exclude ProsM AaIC).
+# Excluding them here keeps the questionnaire importance matrices aligned with
+# the downstream IRT capability set.
+DEFAULT_EXCLUDE_CAPS = ("ProsM", "AaIC")
+
 
 def load_questionnaire_data(
     companies_path: Optional[str] = None,
@@ -168,6 +175,39 @@ def filter_by_domain(
         raise ValueError(f"Invalid domain: {domain}. Must be 0 (all) or 1-6")
 
 
+def task_attempter_counts(
+    df: pd.DataFrame,
+    tasks_df: pd.DataFrame,
+    source: str = "combined",
+    domain: int = 0,
+) -> pd.Series:
+    """
+    Number of respondents who attempted each task's Q5.4 ability allocation (n_t).
+
+    This is the selection-weighted denominator used inside ``build_ability_matrix`` —
+    the count of respondents who provided any ability rating for a task under the same
+    source/domain filter. Exposed on its own so the suitability layer can set an
+    empirical Dirichlet concentration kappa_t ~ n_t (a task rated by fewer respondents
+    carries wider weight uncertainty).
+
+    Returns:
+        Series indexed by task Heading (tasks 1-18), values = respondent counts.
+    """
+    df_filtered = filter_by_source(df, source)
+    df_filtered = filter_by_domain(df_filtered, domain)
+    if len(df_filtered) == 0:
+        raise ValueError(f"No data remaining after filtering (source={source}, domain={domain})")
+
+    q5 = df_filtered.filter(like="Q5.4").apply(pd.to_numeric, errors="coerce")
+    task_of = {c: int(str(c).split("_", 1)[0]) for c in q5.columns}
+    num2task = dict(zip(tasks_df["Number"], tasks_df["Heading"]))
+    counts = {
+        num2task[t]: int(q5[[c for c, tt in task_of.items() if tt == t]].notna().any(axis=1).sum())
+        for t in sorted(set(task_of.values())) if t < 19
+    }
+    return pd.Series(counts, name="n_t")
+
+
 def build_ability_matrix(
     df: pd.DataFrame,
     tasks_df: pd.DataFrame,
@@ -175,6 +215,7 @@ def build_ability_matrix(
     source: str = "combined",
     domain: int = 0,
     normalize: bool = False,
+    exclude_caps: Optional[Tuple[str, ...]] = DEFAULT_EXCLUDE_CAPS,
 ) -> pd.DataFrame:
     """
     Build ability matrix from questionnaire Q5.4 responses.
@@ -189,9 +230,15 @@ def build_ability_matrix(
         source: Data source filter ('companies', 'online', or 'combined')
         domain: Domain filter (0 for all, 1-6 for specific domain)
         normalize: If True, normalize rows to sum to 100
+        exclude_caps: Capability acronyms to drop (default DEFAULT_EXCLUDE_CAPS,
+            the inter-rater-reliability screen). Pass None or () to keep all.
 
     Returns:
         DataFrame with tasks as rows, abilities as columns, weighted scores as values
+
+    Note:
+        Columns are dropped *before* row normalisation, so normalized rows sum
+        to 100 over the retained capabilities.
     """
     # Apply filters
     df_filtered = filter_by_source(df, source)
@@ -202,6 +249,17 @@ def build_ability_matrix(
 
     # Extract Q5.4 columns (ability ratings)
     df_abilities = df_filtered.filter(like="Q5.4")
+
+    # Selection-weighted (frequency-adjusted) denominator: respondents who attempted each task.
+    # Each respondent allocates 100 points across 5 of 18 capabilities per task;
+    # the 13 non-selected capabilities are meaningful zeros, so the cell is the
+    # mean points *per task attempter*, not per capability selector.
+    q5 = df_abilities.apply(pd.to_numeric, errors="coerce")
+    task_of = {c: int(str(c).split("_", 1)[0]) for c in q5.columns}
+    n_task = {
+        t: int(q5[[c for c, tt in task_of.items() if tt == t]].notna().any(axis=1).sum())
+        for t in set(task_of.values()) if t < 19
+    }
 
     # Convert to long format
     df_long = df_abilities.melt(var_name="task_ability", value_name="score")
@@ -214,13 +272,14 @@ def build_ability_matrix(
     # Filter to standard tasks (1-18)
     df_long = df_long[df_long["task"] < 19]
 
-    # Compute weighted scores
+    # Selection-weighted scores: sum of points / task attempters (non-selected → 0
+    # via unstack fill below). A capability picked by few respondents scores low.
     ability_summary = (
-        df_long.groupby(["task", "ability"])["score"]
-        .agg(["sum", "count"])
-        .reset_index()
+        df_long.groupby(["task", "ability"])["score"].sum().reset_index(name="sum")
     )
-    ability_summary["weighted_score"] = ability_summary["sum"] / ability_summary["count"]
+    ability_summary["weighted_score"] = (
+        ability_summary["sum"] / ability_summary["task"].map(n_task)
+    )
 
     # Create mapping dictionaries
     num2task = dict(zip(tasks_df["Number"], tasks_df["Heading"]))
@@ -244,6 +303,15 @@ def build_ability_matrix(
     )
     ability_matrix = ability_matrix.set_index(["task", "ability"])
     ability_matrix = ability_matrix["weighted_score"].unstack(fill_value=0)
+
+    if exclude_caps:
+        drop = [c for c in exclude_caps if c in ability_matrix.columns]
+        if drop:
+            # CategoricalIndex retains dropped categories; remove them too so
+            # downstream code that iterates categories does not see empty cols.
+            ability_matrix = ability_matrix.drop(columns=drop)
+            if isinstance(ability_matrix.columns, pd.CategoricalIndex):
+                ability_matrix.columns = ability_matrix.columns.remove_unused_categories()
 
     if normalize:
         row_sums = ability_matrix.sum(axis=1)

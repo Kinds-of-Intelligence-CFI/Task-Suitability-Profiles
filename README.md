@@ -52,7 +52,7 @@ Some benchmarks require downloading datasets from Hugging Face or GitHub. See th
 ### annotate benchmarks
 Following recent work (see https://arxiv.org/abs/2503.06378), we use a Large Language Model (LLM) annotator to rate benchmark items according to their cognitive demands as specified by rubrics crafted by domain experts.
 
-We have selected relevant benchmarks for the cognitive capabilities we are evaluating, and have completed a full annotation run of these benchmarks using `openai/gpt-4o` (annotations.csv)
+We have selected relevant benchmarks for the cognitive capabilities we are evaluating, and have completed full annotation runs of these benchmarks using `openai/gpt-4o` and `google/gemini` (`Suitability/data/processed/annotations_gpt4o.csv` and `annotations_gemini.csv`). The two runs are combined into the consensus set used by the pipeline, `annotations_consensus.csv`.
 
 To perform your own annotations run:
 
@@ -73,29 +73,36 @@ uv run -m Benchmarks.run_all_tasks --model <model name here>
 This will produce a single large csv containing the score the model got on each sample in the benchmarks and is saved to the `./logs/` folder by default, we have again included some results we collected from `openai/gpt-4o-mini` if you don't wish to run the evaluation yourself. There are more options available including all inspect ai arguments but more detail can be found in the other readmes.
 
 ### generate capability profiles
-Now that we have the data on the models performance plus the annotations for what capabilities are required for each sample we can combine them to produce a capability profile for the model. To do this we can run the following command:
+Now that we have the data on the models performance plus the annotations for what capabilities are required for each sample we can combine them to produce a capability profile for the model.
+
+**Fit all the AI systems you want to compare in a single run.** The model pools capabilities non-compensatorily (soft-min), which is shift-equivariant: fitted separately, each system's overall capability *level* is unidentified against its own intercept, and any ranking built from those levels is unreliable. Fitting jointly with one shared intercept anchors each system's level relative to the others.
+
 ```bash
-python -m Suitability.scripts.run_inference --mode llm --results <path to results file> --annotations <path to annotations file> --output <path to output folder> --agent-name <the name for this agent>
-# or 
-uv run -m Suitability.scripts.run_inference --mode llm --results <path to results file> --annotations <path to annotations file> --output <path to output folder> --agent-name <the name for this agent>
+python -m Suitability.scripts.refit_shared_intercept_real --agents <list of agent names> --battery <path to annotations file> --output <path to output prefix>
+# or
+uv run -m Suitability.scripts.refit_shared_intercept_real --agents <list of agent names> --battery <path to annotations file> --output <path to output prefix>
 ```
-We have included the results we collected from gpt-4o-mini and the annotations of each benchmark by gpt-4o at `./Suitability/data/raw/gpt-4o-mini_results.csv` and `./Suitability/data/processed/annotations.csv` respectively. However, you can use your own annotations or results collected from the previous sections if you wish. This will produce a folder containing the capability profile for the evaluated model which can be visualised into graphs using the following command:
+
+Each agent's results CSV is read from `--results-dir` (default `Suitability/data/raw`) as `<agent name>_results.csv`. We have included the results we collected from six models there, and the consensus annotations at `./Suitability/data/processed/annotations_consensus.csv`. However, you can use your own annotations or results collected from the previous sections if you wish. This produces one capability profile per model, which can be visualised into graphs using the following command:
 ```bash
 python -m Suitability.scripts.visualize_profiles --agents <list of agent names> --idata-base <path to capability profiles> --output <path to save the figures to>
 # or
 uv run -m Suitability.scripts.visualize_profiles --agents <list of agent names> --idata-base <path to capability profiles> --output <path to save the figures to>
 ```
 
-Generating the capability profiles can take a long time to run and so we have included the results from gpt-4o-mini in `./Suitability/data/processed/` for you to use without having to run the inference yourself.
+Generating the capability profiles can take a long time to run, so we have included pre-computed profiles for all six models in `./Suitability/data/results/` for you to use without having to run the inference yourself.
+
+To fit a single system on its own — for exploratory work where you are not comparing systems — use `run_inference.py` instead. See the [Suitability README](Suitability/README.md#2-infer-capability-profiles) for details and for the annotation-preparation steps.
 
 ### estimate suitability
 Now that we have generated the capability profiles we can calculate how suitable a given model would be to a specific task or role. We also need an ability matrix containing the infomation about which capabilites are needed for a given role or task, we have again included a set ability matricies for you to use at `./Suitability/data/processed/ability_matrix_<domain>.csv` which contains the abilities for a variety of positions.
 ```bash
-python -m Suitability.scripts.run_suitability --agents <list of agent names> --idata-base <path to capability profiles> --ability-matrix <Path to ability matrix>
+python -m Suitability.scripts.run_suitability --agents <list of agent names> --idata-base <path to capability profiles> --cluster-map <path to cluster map json> --ability-matrix <Path to ability matrix>
 # or
-uv run -m Suitability.scripts.run_suitability --agents <list of agent names> --idata-base <path to capability profiles> --ability-matrix <Path to ability matrix> 
+uv run -m Suitability.scripts.run_suitability --agents <list of agent names> --idata-base <path to capability profiles> --cluster-map <path to cluster map json> --ability-matrix <Path to ability matrix> 
 # results are saved to Suitability/data/results/ by default
 ```
+`--cluster-map` is needed when the profiles were fitted on clustered capabilities, as the provided ones were; it tells the scorer how to expand each merged dimension back to its constituent capabilities. The scoring defaults are already set to the configuration we use in production — see the [Suitability README](Suitability/README.md#3-compute-suitability-scores) if you want to change them.
 
 If you wish to produce your own ability matrix for a given role you can use the following command:
 ```bash
@@ -103,5 +110,5 @@ python -m Suitability.scripts.build_ability_matrix --companies <path to csv cont
 # or
 uv run -m Suitability.scripts.build_ability_matrix --companies <path to csv containing company data> --online <path to csv containing data collected online> --output <path to save ability matrix csv to>
 ```
-To collect your own task demand data, use the questionnaire template at `./Suitability/data/raw/questionaire_template.csv`. The Qualtrics survey file (`Future_of_Skills_Questionnaire.qsf`) and the accompanying interview script (`Interview script.pdf`) are included in this repository if you wish to run your own data collection.
+To collect your own task demand data, use the questionnaire template at `./Suitability/data/raw/questionnaire_template.csv`. The Qualtrics survey file (`Future_of_Skills_Questionnaire.qsf`) and the accompanying interview script (`Interview script.pdf`) are included in this repository if you wish to run your own data collection.
 

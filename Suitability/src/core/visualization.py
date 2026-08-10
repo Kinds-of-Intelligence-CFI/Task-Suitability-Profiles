@@ -3,12 +3,55 @@ Visualization functions for capability profiles and model diagnostics.
 """
 
 import os
+from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import arviz as az
 from scipy.special import expit as sigmoid
-from typing import Optional, List, Tuple
+from typing import Optional, List, Sequence, Tuple
+
+try:
+    from adjustText import adjust_text as _adjust_text
+    _HAS_ADJUST_TEXT = True
+except ImportError:
+    _HAS_ADJUST_TEXT = False
+
+
+# Shared colour palette — used by both radar and suitability plots for consistency
+_COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b"]
+
+# Fixed name-to-colour map for known agents.  Any agent not listed here falls
+# back to _COLORS by insertion order, so new agents still get consistent colours
+# within a single run even if they haven't been assigned a canonical colour yet.
+_AGENT_COLOUR_MAP: dict = {
+    # Simulated profiles
+    "strong_generalist":   "#1f77b4",
+    "weak_generalist":     "#d62728",
+    "social_specialist":   "#2ca02c",
+    "strategic_specialist":"#9467bd",
+    "physical_specialist": "#ff7f0e",
+    # LLM agents — family-coherent palette (Google = cool blues/teals, OpenAI = warm
+    # reds/oranges) so the suitability plots, radar, and forest plots all colour a given
+    # model identically and no two production models collide.
+    "gemini-2.5-flash":       "#34495E",
+    "gemini-3-flash-preview": "#16A085",
+    "gemini-3.1-pro-preview": "#2980B9",
+    "gpt-4o-mini":            "#C0392B",
+    "gpt-5-nano":             "#E67E22",
+    "o4-mini":                "#A04000",
+    # legacy / other
+    "gemini-3-flash":      "#2ca02c",
+    "gpt-4o":              "#9467bd",
+    "claude-3-5-sonnet":   "#ff7f0e",
+    # Aggregated / composite
+    "AI suitability":      "#2d6a4f",
+}
+
+
+def agent_colour(name: str, fallback_index: int = 0) -> str:
+    """Return a consistent colour for an agent, falling back to _COLORS by index."""
+    return _AGENT_COLOUR_MAP.get(name, _COLORS[fallback_index % len(_COLORS)])
 
 
 def plot_radar_capabilities(
@@ -17,7 +60,7 @@ def plot_radar_capabilities(
     overlay: bool = True,
     agents: Optional[List[str]] = None,
     rlim: Optional[Tuple[float, float]] = None,
-    fill_alpha: float = 0.15,
+    fill_alpha: float = 0.10,
     figsize: Tuple[int, int] = (8, 8),
     title: str = "Capability Profiles (θ scale)",
     save_path: Optional[str] = None,
@@ -61,7 +104,11 @@ def plot_radar_capabilities(
     # Filter to capabilities present in data and with non-NaN values
     # (capabilities not in the inferred subset will be all-NaN after reindex)
     available_caps = [c for c in capability_order if c in cap_df.columns and cap_df[c].notna().any()]
-    labels = [short_labels[c] for c in available_caps]
+    # Include any model caps not listed in capability_info (e.g. clustered capabilities)
+    # appended after the known ones, using full name as label fallback
+    extra_caps = [c for c in cap_df.columns if c not in set(capability_order) and cap_df[c].notna().any()]
+    available_caps = available_caps + extra_caps
+    labels = [short_labels.get(c, c) for c in available_caps]
     cap_df = cap_df[available_caps].copy()
 
     if agents is None:
@@ -98,10 +145,11 @@ def plot_radar_capabilities(
     if overlay:
         fig = plt.figure(figsize=figsize)
         ax = plt.subplot(111, polar=True)
-        for agent in agents:
+        for i, agent in enumerate(agents):
+            color = agent_colour(agent, fallback_index=i)
             vals = cap_df.loc[agent, :].values
-            ax.plot(angles, close(vals), linewidth=2, label=str(agent))
-            ax.fill(angles, close(vals), alpha=fill_alpha)
+            ax.plot(angles, close(vals), linewidth=2.5, label=str(agent), color=color)
+            ax.fill(angles, close(vals), alpha=fill_alpha, color=color)
         ax.set_ylim(*rlim)
         ax.set_xticks(angles[:-1])
         ax.set_xticklabels(labels, fontsize=14)
@@ -211,12 +259,20 @@ def plot_demand_distribution(
     else:
         labels = capability_cols
 
-    # Count demand levels for each capability
+    # Count demand levels for each capability.
+    # Demand values may be continuous (e.g. clustered/averaged batteries produce
+    # fractional demands like 1.92), so bin to the nearest integer level rather
+    # than requiring exact equality. Level 0 is reserved for *exactly* zero
+    # (no demand) so that coverage (= proportion of non-zero demands) stays exact;
+    # any positive demand is binned into levels 1..max_level.
     levels = list(range(max_level + 1))
     counts = np.zeros((len(levels), K), dtype=int)
 
-    for level in levels:
-        counts[level, :] = (D == level).sum(axis=0)
+    positive = D > 0
+    binned = np.clip(np.rint(D), 1, max_level).astype(int)
+    counts[0, :] = (D == 0).sum(axis=0)
+    for level in range(1, max_level + 1):
+        counts[level, :] = ((binned == level) & positive).sum(axis=0)
 
     # Create DataFrame for return
     counts_df = pd.DataFrame(
@@ -400,11 +456,85 @@ def plot_icc_curve(
         plt.close()
 
 
+def _fit_score_ylim(
+    ci_hi_df: pd.DataFrame,
+    ci_lo_df: pd.DataFrame,
+    base: Optional[Tuple[float, float]] = (0.0, 5.0),
+    margin: float = 1.05,
+) -> Optional[Tuple[float, float]]:
+    """Expand a base score-axis range so it never clips the data.
+
+    Suitability scores live on the ratio (theta) scale and routinely exceed the legacy
+    (0, 5) "capability level" default (e.g. a weighted geometric mean of theta can sit in
+    the tens or hundreds). This keeps the base lower bound (0) but raises the top to fit the
+    widest interval, so the axis stays stable and comparable when scores are small yet never
+    hides bars when they are large. Returns None untouched (explicit auto-scaling).
+    """
+    if base is None:
+        return None
+    hi = float(np.nanmax(ci_hi_df.to_numpy(dtype=float)))
+    lo = float(np.nanmin(ci_lo_df.to_numpy(dtype=float)))
+    return (min(base[0], lo), max(base[1], hi * margin))
+
+
+def _draw_suitability_panel(
+    ax,
+    mean_df: pd.DataFrame,
+    ci_lo_df: pd.DataFrame,
+    ci_hi_df: pd.DataFrame,
+    label_map: Optional[dict] = None,
+    ylim: Optional[Tuple[float, float]] = (0, 5),
+    spread: float = 0.25,
+    shared_ylim: Optional[Tuple[float, float]] = None,
+    log_scale: bool = False,
+) -> None:
+    """Draw a portrait lollipop suitability panel (tasks on y-axis) onto an existing axes.
+
+    On log_scale the scores are shown on the log-capability (c) axis and the lollipop stems
+    are anchored at the left axis edge (0 is not a meaningful baseline in log space).
+    """
+    tasks  = list(mean_df.index)
+    agents = list(mean_df.columns)
+    n_agents = len(agents)
+    pos = np.arange(len(tasks))
+    _lg = (lambda v: np.log(np.clip(v, 1e-9, None))) if log_scale else (lambda v: v)
+
+    axis_lim = shared_ylim if shared_ylim is not None else ylim
+    if log_scale and axis_lim is None:
+        allm = _lg(mean_df.to_numpy(dtype=float))
+        axis_lim = (float(allm.min()) - 0.3, float(allm.max()) + 0.15)
+    baseline = axis_lim[0] if (log_scale and axis_lim is not None) else 0
+
+    for i, agent in enumerate(agents):
+        colour  = agent_colour(agent, fallback_index=i)
+        means   = _lg(mean_df[agent].values)
+        display = label_map.get(agent, agent) if label_map else agent
+        # Offset each agent slightly so stems don't overlap
+        offset  = (i - (n_agents - 1) / 2) * spread / max(n_agents - 1, 1)
+        y       = pos + offset
+        ax.hlines(y, baseline, means, color=colour, linewidth=1.2, alpha=0.6)
+        ax.scatter(means, y, color=colour, s=25, zorder=3, label=display)
+
+    ax.set_yticks(pos)
+    ax.set_yticklabels(tasks, fontsize=7)
+    ax.invert_yaxis()
+    ax.set_xlabel("Suitability ($\\log S$, c scale)" if log_scale else "Suitability score",
+                  fontsize=8)
+    ax.tick_params(axis="x", labelsize=7)
+    if axis_lim is not None:
+        ax.set_xlim(*axis_lim)
+    if not log_scale:
+        ax.axvline(0, color="#cccccc", linewidth=0.6, zorder=0)
+    ax.grid(alpha=0.2, axis="x")
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+
+
 def plot_suitability_scores(
     mean_df: pd.DataFrame,
     ci_lo_df: pd.DataFrame,
     ci_hi_df: pd.DataFrame,
-    figsize: Tuple[int, int] = (14, 6),
+    figsize: Optional[Tuple[int, int]] = None,
     title: str = "Task scores by agent",
     sort_tasks: bool = False,
     jitter: float = 0.1,
@@ -414,6 +544,8 @@ def plot_suitability_scores(
     label_map: Optional[dict] = None,
     ylim: Optional[Tuple[float, float]] = (0, 5),
     show: bool = True,
+    portrait: bool = False,
+    log_scale: bool = False,
 ) -> None:
     """
     Plot suitability scores for all tasks with error bars.
@@ -422,67 +554,85 @@ def plot_suitability_scores(
         mean_df: DataFrame of mean scores (tasks x agents)
         ci_lo_df: DataFrame of lower CI bounds
         ci_hi_df: DataFrame of upper CI bounds
-        figsize: Figure size
+        figsize: Figure size. Defaults to (14, 6) landscape or (8, 10) portrait.
         title: Plot title
         sort_tasks: If True, sort tasks by mean score
-        jitter: Amount of horizontal jitter for points
+        jitter: Amount of jitter for points
         seed: Random seed for jitter
         save_path: Path to save figure (optional)
         dpi: DPI for raster output
         label_map: Dictionary to remap agent names in legend
-        ylim: Y-axis limits as (min, max). Default (0, 5) for comparability across plots.
-              Set to None for auto-scaling.
+        ylim: Score axis limits. Default (0, 5). Set to None for auto-scaling.
         show: If True, display the plot interactively
+        portrait: If True, rotate to portrait layout (tasks on y-axis).
+        log_scale: If True, plot on the log-capability (c) scale (log S). This is the
+            production default: suitability is a power mean of ratio-scale theta, so log S
+            lands back on the c scale, equalises the multiplicative error bars, and
+            de-compresses the near-flat linear view. Interval bounds are quantiles, so their
+            log is exact; the central marker is log of the mean.
     """
-    rng = np.random.default_rng(seed)
     tasks = list(mean_df.index)
     agents = list(mean_df.columns)
 
     if sort_tasks:
         order = mean_df.mean(axis=1).sort_values(ascending=False).index
-        mean_df = mean_df.loc[order]
-        ci_lo_df = ci_lo_df.loc[order]
-        ci_hi_df = ci_hi_df.loc[order]
+        mean_df   = mean_df.loc[order]
+        ci_lo_df  = ci_lo_df.loc[order]
+        ci_hi_df  = ci_hi_df.loc[order]
         tasks = list(order)
 
-    x = np.arange(len(tasks))
-    plt.figure(figsize=figsize)
-    colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    _lg = (lambda v: np.log(np.clip(v, 1e-9, None))) if log_scale else (lambda v: v)
+    ylabel = ("Suitability — log-capability (c) scale, $\\log S$" if log_scale
+              else "Suitability Score (capability level)")
+    if log_scale:
+        ylim = None  # log values are small-range; let matplotlib auto-scale
+    else:
+        # Never clip: expand the (0, 5)-style default up to fit the ratio-scale scores.
+        ylim = _fit_score_ylim(ci_hi_df, ci_lo_df, base=ylim)
 
-    for i, agent in enumerate(agents):
-        means = mean_df[agent].values
-        los = ci_lo_df[agent].values
-        his = ci_hi_df[agent].values
-        err_lo = means - los
-        err_hi = his - means
-        xjit = x + rng.uniform(-jitter, jitter, size=len(x))
+    if portrait:
+        n_tasks = len(tasks)
+        if figsize is None:
+            figsize = (8, max(6, n_tasks * 0.35))
+        fig, ax = plt.subplots(figsize=figsize)
+        _draw_suitability_panel(ax, mean_df, ci_lo_df, ci_hi_df,
+                                label_map=label_map, ylim=ylim, log_scale=log_scale)
+        ax.set_xlabel(ylabel, fontsize=11)
+        ax.set_yticklabels(tasks, fontsize=9)
+        ax.set_title(title, fontsize=14, weight="bold")
+        handles, legend_labels_list = ax.get_legend_handles_labels()
+        ax.legend(handles, legend_labels_list, title="Agent",
+                  bbox_to_anchor=(1.02, 1), loc="upper left", frameon=False)
+        plt.tight_layout(rect=[0, 0, 0.85, 1])
+    else:
+        rng = np.random.default_rng(seed)
+        pos = np.arange(len(tasks))
+        if figsize is None:
+            figsize = (14, 6)
+        plt.figure(figsize=figsize)
 
-        plt.errorbar(
-            xjit, means, yerr=[err_lo, err_hi],
-            fmt="o-", capsize=3, label=agent,
-            color=colors[i % len(colors)], alpha=0.9,
-            markersize=5, lw=2,
-        )
+        for i, agent in enumerate(agents):
+            color  = agent_colour(agent, fallback_index=i)
+            ecolor = (*plt.matplotlib.colors.to_rgb(color), 0.5)
+            means  = _lg(mean_df[agent].values)
+            err_lo = means - _lg(ci_lo_df[agent].values)
+            err_hi = _lg(ci_hi_df[agent].values) - means
+            posjit = pos + rng.uniform(-jitter, jitter, size=len(pos))
+            display_label = label_map.get(agent, agent) if label_map else agent
+            plt.errorbar(posjit, means, yerr=[err_lo, err_hi],
+                         fmt="o-", capsize=2, label=display_label,
+                         color=color, ecolor=ecolor, markersize=5, lw=2)
 
-    plt.xticks(x, tasks, rotation=45, ha="right")
-    plt.ylabel("Suitability Score (capability level)")
-    plt.title(title, fontsize=14, weight="bold")
-    plt.grid(alpha=0.3, axis="y")
-    if ylim is not None:
-        plt.ylim(*ylim)
-
-    # Legend
-    handles, labels = plt.gca().get_legend_handles_labels()
-    if label_map:
-        labels = [label_map.get(lbl, lbl) for lbl in labels]
-    plt.legend(
-        handles, labels,
-        title="Agent",
-        bbox_to_anchor=(1.02, 1),
-        loc="upper left",
-        frameon=False,
-    )
-    plt.tight_layout(rect=[0, 0, 0.85, 1])
+        plt.xticks(pos, tasks, rotation=45, ha="right")
+        plt.ylabel(ylabel)
+        if ylim is not None:
+            plt.ylim(*ylim)
+        plt.grid(alpha=0.3, axis="y")
+        plt.title(title, fontsize=14, weight="bold")
+        handles, legend_labels_list = plt.gca().get_legend_handles_labels()
+        plt.legend(handles, legend_labels_list, title="Agent",
+                   bbox_to_anchor=(1.02, 1), loc="upper left", frameon=False)
+        plt.tight_layout(rect=[0, 0, 0.85, 1])
 
     if save_path:
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
@@ -537,9 +687,12 @@ def plot_forest(
         full_target = abilities_df["Abilities"].tolist()
         source_order = capability_cols if capability_cols is not None else full_target
 
-        # Target order for display: only include capabilities present in the model
+        # Target order for display: known caps in abilities_df order, then any
+        # extras (e.g. clustered capabilities) not listed in abilities_df appended after
         source_set = set(source_order)
         target_order = [c for c in full_target if c in source_set]
+        extra_caps = [c for c in source_order if c not in set(full_target)]
+        target_order = target_order + extra_caps
 
         # Build coverage lookup by capability name (source order)
         coverage_by_name = {}
@@ -550,7 +703,7 @@ def plot_forest(
         # Create labels in target order (abilities_df order)
         labels = []
         for ability_name in target_order:
-            acr = name_to_acronym.get(ability_name, ability_name[:4])
+            acr = name_to_acronym.get(ability_name, ability_name)
             if coverage_by_name:
                 cov = coverage_by_name.get(ability_name, 0)
                 cov_pct = cov * 100
@@ -564,7 +717,7 @@ def plot_forest(
         # Reorder idata from source order to target order, and apply labels
         idata = _reorder_and_relabel_idata(idata, source_order, target_order, labels)
 
-    axes = az.plot_forest(idata, var_names=var_names, combined=combined, figsize=figsize)
+    axes = az.plot_forest(idata, var_names=var_names, combined=combined, figsize=figsize, hdi_prob=0.95)
 
     # If coverage provided, grey out low-coverage entries
     if coverage is not None and abilities_df is not None:

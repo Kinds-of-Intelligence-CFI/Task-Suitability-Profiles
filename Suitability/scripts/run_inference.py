@@ -9,13 +9,13 @@ Usage:
     # For simulated data
     python scripts/run_inference.py --mode simulated \
         --performance data/processed/simulated_performance.csv \
-        --annotations data/processed/annotations.csv \
+        --annotations Suitability/data/processed/annotations_consensus.csv \
         --output data/results/simulated
 
     # For LLM evaluation data
     python scripts/run_inference.py --mode llm \
         --results data/raw/gpt-4o-mini_results.csv \
-        --annotations data/processed/annotations.csv \
+        --annotations Suitability/data/processed/annotations_consensus.csv \
         --agent-name gpt-4o-mini \
         --output data/results/llm
 """
@@ -176,9 +176,14 @@ def main():
     print(f"  - {D.shape[0]} items, {D.shape[1]} capability dimensions")
     print(f"  - Agents to fit: {agents}")
 
-    # Validate alignment (skip when using a capability subset)
+    # Validate alignment (skip when using a capability subset or clustered annotations)
+    reference_abilities = set(abilities_df["Abilities"])
+    is_clustered = any(c not in reference_abilities for c in capability_cols)
     if args.capabilities:
         print(f"  - Skipping full alignment check (capability subset active: {len(capability_cols)} of 18)")
+    elif is_clustered:
+        print(f"  - Clustered annotations detected — skipping alignment check "
+              f"({len(capability_cols)} merged capabilities)")
     else:
         validate_capability_alignment(
             capability_cols, abilities_df, context="data vs abilities"

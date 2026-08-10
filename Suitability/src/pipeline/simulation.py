@@ -50,6 +50,9 @@ def create_agent_profiles(
 
     C_df = pd.DataFrame.from_dict(profiles, orient="index")
     C_df = C_df.reindex(columns=capability_cols)
+    # Fill missing capabilities with baseline of 1.0 (custom profiles only need to
+    # specify specialist peaks; unspecified capabilities default to baseline)
+    C_df = C_df.fillna(1.0)
     return C_df
 
 

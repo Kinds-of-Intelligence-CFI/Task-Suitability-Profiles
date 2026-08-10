@@ -124,7 +124,9 @@ def compute_suitability_scores(
         draws_cap: Number of posterior draws to use
         use_ratio: If True (default), exponentiate capabilities (use theta instead of c)
         weight_uncertainty: If "dirichlet", sample weights from Dirichlet
-        kappa: Concentration parameter for Dirichlet sampling
+        kappa: Concentration parameter for Dirichlet sampling. Scalar, or a per-task
+            mapping (dict / Series keyed by task name) for an empirical kappa_t ~ n_t.
+            Affects interval width only, not the mean ranking.
         power_param: Power for aggregation (1=arithmetic, 2=quadratic mean)
         demand_sharpness: Sharpness for demand weighting
         seed: Random seed
@@ -133,6 +135,14 @@ def compute_suitability_scores(
         Tuple of (samples DataFrame, summary DataFrame)
     """
     rng = np.random.default_rng(seed)
+
+    # kappa may be a scalar or a per-task mapping (dict / Series keyed by task name),
+    # e.g. the empirical kappa_t ~ n_t (task attempter counts) so the Dirichlet weight
+    # spread reflects each task's actual sampling precision.
+    if isinstance(kappa, (dict, pd.Series)):
+        kappa_t = float(kappa[task])
+    else:
+        kappa_t = float(kappa)
 
     w_row = demand_df.loc[task, capability_cols].to_numpy(float)
     fixed_w = demand_weights(
@@ -148,7 +158,7 @@ def compute_suitability_scores(
         if weight_uncertainty == "dirichlet":
             W = np.vstack([
                 sample_weights_from_profile(
-                    w_row, kappa=kappa, sharpness=demand_sharpness, rng=rng
+                    w_row, kappa=kappa_t, sharpness=demand_sharpness, rng=rng
                 )
                 for _ in range(cap_samples.shape[0])
             ])
@@ -223,7 +233,8 @@ def score_all_tasks(
         draws_cap: Number of posterior draws to use
         use_ratio: If True (default), use exponentiated capabilities
         weight_uncertainty: Uncertainty method for weights
-        kappa: Concentration parameter for Dirichlet
+        kappa: Concentration parameter for Dirichlet. Scalar, or a per-task mapping
+            (dict / Series keyed by task) for an empirical kappa_t ~ n_t.
         power_param: Power for aggregation
         demand_sharpness: Sharpness for demand weighting
         column_normalize: If True, min-max normalise each capability column across

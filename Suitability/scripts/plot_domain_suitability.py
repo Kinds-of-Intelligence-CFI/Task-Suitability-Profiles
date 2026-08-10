@@ -1,10 +1,13 @@
 #!/usr/bin/env python
 """
-Generate suitability score plots for gpt-4o-mini across all domain-specific ability matrices.
+Generate suitability score plots across all domain-specific ability matrices.
 
-Loads each inference result once and iterates through all domain matrices.
+Loads the inference results once and iterates through all domain matrices, using the
+production scoring configuration (see Suitability/README.md §3). For ad-hoc runs over a
+single matrix, use run_suitability.py instead.
 """
 
+import json
 from pathlib import Path
 
 import matplotlib
@@ -18,14 +21,22 @@ from Suitability.src.core.model import collect_capability_means
 from Suitability.src.core.visualization import plot_suitability_scores
 from Suitability.src.utils.io import load_abilities, load_tasks, load_ability_matrix, load_agent_idata
 from Suitability.src.pipeline.suitability import score_all_tasks
+from Suitability.scripts.run_suitability import parse_cluster_expansion, expand_agent_idata
 
 # Configuration
-AGENT = "gpt-4o-mini"
+AGENTS = [
+    "gpt-4o-mini", "o4-mini", "gemini-2.5-flash",
+    "gemini-3-flash-preview", "gemini-3.1-pro-preview", "gpt-5-nano",
+]
+# Production fits: soft-min tau=1, shared intercept across agents
 MODELS = {
-    "add": "data/results/llm",
-    "hierarchical": "data/results/llm_hierarchical",
-    "softmin": "data/results/llm_softmin",
+    "shared_tau1": "Suitability/data/results/llm_shared_tau1",
 }
+# Production scoring parameters (README §3). kappa affects interval width only, so a
+# fixed value is used here rather than the empirical per-task kappa_t.
+POWER = 0.0
+SHARPNESS = 1.0
+KAPPA = 500.0
 DOMAINS = {
     "AOP": "Admin, Org & Planning",
     "CMH": "Customer Service, Marketing & HR",
@@ -34,15 +45,51 @@ DOMAINS = {
     "NDP": "Numerical, Data & Programming",
     "WL": "Warehouse & Logistics",
 }
-DOMAIN_MATRIX_PATTERN = "data/processed/ability_matrix_combined_domain_{}.csv"
+REPO_ROOT = Path(__file__).parent.parent
+DOMAIN_MATRIX_PATTERN = str(
+    REPO_ROOT / "data" / "processed" / "ability_matrix_combined_domain_{}.csv"
+)
 
-LABEL_MAP = {"gpt-4o-mini": "GPT-4o-mini"}
+CLUSTER_MAP = REPO_ROOT / "data" / "processed" / "annotations_battery_8d_cluster_map.json"
+
+LABEL_MAP = {
+    "gpt-4o-mini": "GPT-4o-mini",
+    "gpt-5-nano": "GPT-5-nano",
+    "o4-mini": "o4-mini",
+    "gemini-2.5-flash": "Gemini-2.5-flash",
+    "gemini-3-flash-preview": "Gemini-3-flash",
+    "gemini-3.1-pro-preview": "Gemini-3.1-pro",
+}
+
+
+def load_and_expand(idata_base, abilities_df, demand_df):
+    """Load the agents' profiles and, if they were fitted on clustered capabilities,
+    expand each cluster's posterior to its constituent canonical capabilities.
+
+    Returns (agent_idata, scoring_cols), or (None, None) if no profiles were found.
+    """
+    agent_idata, model_capability_cols = load_agent_idata(idata_base, AGENTS)
+    if not agent_idata:
+        return None, None
+
+    scoring_cols = model_capability_cols or list(abilities_df["Abilities"])
+    if any(c not in set(abilities_df["Abilities"]) for c in scoring_cols):
+        with open(CLUSTER_MAP) as f:
+            cluster_map = json.load(f)
+        expanded_cols, expansion_map = parse_cluster_expansion(
+            scoring_cols, demand_df, cluster_map
+        )
+        agent_idata = expand_agent_idata(
+            agent_idata, scoring_cols, expansion_map, expanded_cols
+        )
+        scoring_cols = expanded_cols
+    return agent_idata, scoring_cols
 
 
 def main():
     print("Loading config...")
-    abilities_df = load_abilities("config/abilities.csv")
-    tasks_df = load_tasks("config/tasks.csv")
+    abilities_df = load_abilities(REPO_ROOT / "config" / "abilities.csv")
+    tasks_df = load_tasks(REPO_ROOT / "config" / "tasks.csv")
     capability_cols = list(abilities_df["Abilities"])
 
     # Load all domain matrices
@@ -64,14 +111,13 @@ def main():
         print(f"Loading model: {model_name} ({idata_base})")
         print(f"{'='*60}")
 
-        agent_idata, model_capability_cols = load_agent_idata(idata_base, [AGENT])
+        agent_idata, scoring_cols = load_and_expand(
+            idata_base, abilities_df, next(iter(domain_matrices.values()))
+        )
         if not agent_idata:
-            print(f"  ERROR: No data for {AGENT}, skipping")
+            print(f"  ERROR: No data for {AGENTS}, skipping")
             continue
-
-        if model_capability_cols is None:
-            from Suitability.src.utils.io import load_annotations
-            _, model_capability_cols, _ = load_annotations("data/processed/annotations.csv")
+        print(f"  Loaded {list(agent_idata)}; scoring over {len(scoring_cols)} capabilities")
 
         # Generate suitability for each domain
         for acronym, demand_df in domain_matrices.items():
@@ -81,14 +127,14 @@ def main():
             try:
                 mean_df, ci_lo_df, ci_hi_df, samples = score_all_tasks(
                     agent_idata=agent_idata,
-                    capability_cols=capability_cols,
+                    capability_cols=scoring_cols,
                     demand_df=demand_df,
                     draws_cap=2000,
                     use_ratio=True,
                     weight_uncertainty="dirichlet",
-                    kappa=500.0,
-                    power_param=0.5,
-                    demand_sharpness=3.0,
+                    kappa=KAPPA,
+                    power_param=POWER,
+                    demand_sharpness=SHARPNESS,
                     seed=123,
                 )
 
@@ -97,13 +143,13 @@ def main():
                     mean_df,
                     ci_lo_df,
                     ci_hi_df,
-                    title=f"GPT-4o-mini Suitability ({model_name}) - {domain_name}",
+                    title=f"Agent Suitability ({model_name}) - {domain_name}",
                     save_path=output_path,
                     label_map=LABEL_MAP,
                 )
                 plt.close("all")
 
-                print(f"    Scores: {mean_df[AGENT].min():.2f} - {mean_df[AGENT].max():.2f}")
+                print(f"    Scores: {mean_df.min().min():.2f} - {mean_df.max().max():.2f}")
 
             except Exception as e:
                 print(f"    ERROR: {e}")
@@ -118,13 +164,11 @@ def main():
 
     for model_name, idata_base in MODELS.items():
         print(f"\nLoading model: {model_name}")
-        agent_idata, model_capability_cols = load_agent_idata(idata_base, [AGENT])
+        agent_idata, scoring_cols = load_and_expand(
+            idata_base, abilities_df, next(iter(domain_matrices.values()))
+        )
         if not agent_idata:
             continue
-
-        if model_capability_cols is None:
-            from Suitability.src.utils.io import load_annotations
-            _, model_capability_cols, _ = load_annotations("data/processed/annotations.csv")
 
         # Collect mean suitability per domain
         domain_means = {}
@@ -135,19 +179,19 @@ def main():
             try:
                 mean_df, ci_lo_df, ci_hi_df, _ = score_all_tasks(
                     agent_idata=agent_idata,
-                    capability_cols=capability_cols,
+                    capability_cols=scoring_cols,
                     demand_df=demand_df,
                     draws_cap=2000,
                     use_ratio=True,
                     weight_uncertainty="dirichlet",
-                    kappa=500.0,
-                    power_param=0.5,
-                    demand_sharpness=3.0,
+                    kappa=KAPPA,
+                    power_param=POWER,
+                    demand_sharpness=SHARPNESS,
                     seed=123,
                 )
-                domain_means[acronym] = mean_df[AGENT].mean()
-                domain_ci_lo[acronym] = ci_lo_df[AGENT].mean()
-                domain_ci_hi[acronym] = ci_hi_df[AGENT].mean()
+                domain_means[acronym] = mean_df.mean(axis=1).mean()
+                domain_ci_lo[acronym] = ci_lo_df.mean(axis=1).mean()
+                domain_ci_hi[acronym] = ci_hi_df.mean(axis=1).mean()
             except Exception as e:
                 print(f"  ERROR for {acronym}: {e}")
 
@@ -172,7 +216,7 @@ def main():
         ax.set_yticklabels(labels, fontsize=10)
         ax.set_xlabel("Mean Suitability Score (across tasks)")
         ax.set_title(
-            f"GPT-4o-mini Domain Suitability ({model_name} pooling)",
+            f"Mean Domain Suitability ({model_name})",
             fontsize=14,
             weight="bold",
         )
