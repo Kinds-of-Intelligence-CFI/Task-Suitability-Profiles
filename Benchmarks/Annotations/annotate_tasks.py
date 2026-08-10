@@ -9,6 +9,7 @@ import random
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Optional
 from inspect_ai import Task, eval, task
 from inspect_ai.dataset import Dataset, MemoryDataset, Sample
 from inspect_ai.log import EvalLog
@@ -59,7 +60,7 @@ def versioned_output_path(base_output_path: str, model: str, timestamp: str) -> 
 
 DEFAULT_COMBINED_ANNOTATIONS_PATH = os.path.join(
     Path(__file__).parent.parent.parent,
-    "Suitability", "data", "processed", "annotations.csv",
+    "Suitability", "data", "processed", "annotations_consensus.csv",
 )
 
 
@@ -69,8 +70,8 @@ def eligible_canonical_ids(
 ) -> set[str]:
     """Return all sample IDs in the combined annotations CSV for the given dataset.
 
-    The combined ``annotations.csv`` is the ground truth of which items make it
-    into the downstream IRT/suitability pipeline. It encodes per-benchmark
+    The combined ``annotations_consensus.csv`` is the ground truth of which items
+    make it into the downstream IRT/suitability pipeline. It encodes per-benchmark
     filtering decisions (e.g. items with ``factuality == 1`` are dropped for
     most benchmarks but kept for Crow, Text_Navigation, and
     LLM_BabyBench_decompose where canonical "factuality" doesn't apply).
@@ -264,6 +265,25 @@ def combine_dataset(task_dataset: Dataset, rubric_data) -> Dataset:
 _SCORE_IS_RE = re.compile(r"is:\s*\**\s*(-?\d+)", re.IGNORECASE)
 # Some reasoning models emit a JSON block instead, e.g. {"answer": 0}.
 _SCORE_JSON_RE = re.compile(r'"answer"\s*:\s*(-?\d+)')
+# Last-resort trailing integer, e.g. "The level is 3." or "**3**". Anchored to the
+# end of the completion (trailing markdown/punctuation tolerated) so a number buried
+# mid-text — a numbered list item, a year — is not mistaken for the verdict.
+_SCORE_TRAILING_RE = re.compile(r"(-?\d+)\s*[*_`.\)\]]*\s*$")
+
+
+# Every prompt template scores on a bounded discrete scale: capability demand is
+# 0-5, factuality and ambiguity are 1-5. Anything outside 0-5 is not a rating the
+# rubric can produce, so it is rejected rather than recorded.
+MIN_SCORE, MAX_SCORE = 0, 5
+
+
+def _valid_score(token: str) -> Optional[str]:
+    """Return ``token`` if it is an integer within the rubric's range, else None."""
+    try:
+        value = int(token)
+    except (TypeError, ValueError):
+        return None
+    return token if MIN_SCORE <= value <= MAX_SCORE else None
 
 
 def parse_score(raw) -> str:
@@ -275,6 +295,15 @@ def parse_score(raw) -> str:
     "Thus, the level of *X* ... is: SCORE" (or accuracy/ambiguity variants), and
     some emit a JSON '{"answer": N}' block instead. This recovers the final
     integer from any of those forms, returning "" when nothing is parseable.
+
+    Every candidate is range-checked before being accepted, and the last-resort
+    integer must sit at the end of the completion. A model that drifts off-task
+    and returns prose would otherwise contribute whatever number happened to
+    appear last — a year, a numbered list item — entering the pipeline as a
+    plausible-looking but fabricated demand. An out-of-range candidate is
+    treated as a failed parse rather than a reason to keep hunting for some
+    other number in the text, so a mis-scored item stays visibly unscored and is
+    dropped downstream instead of silently skewing the fit.
     """
     if raw is None:
         return ""
@@ -283,20 +312,20 @@ def parse_score(raw) -> str:
         return ""
     # Bare integer: submit() succeeded and overwrote the completion.
     if re.fullmatch(r"-?\d+", s):
-        return s
+        return _valid_score(s) or ""
     # Conclusion statement: take the LAST match so the final verdict wins over
     # any intermediate "is: ..." phrasing in the reasoning.
     matches = _SCORE_IS_RE.findall(s)
     if matches:
-        return matches[-1]
+        return _valid_score(matches[-1]) or ""
     # JSON answer block.
     m = _SCORE_JSON_RE.search(s)
     if m:
-        return m.group(1)
-    # Last resort: the final standalone integer in the text.
-    nums = re.findall(r"-?\d+", s)
-    if nums:
-        return nums[-1]
+        return _valid_score(m.group(1)) or ""
+    # Last resort: an integer that ends the completion.
+    m = _SCORE_TRAILING_RE.search(s)
+    if m:
+        return _valid_score(m.group(1)) or ""
     return ""
 
 
