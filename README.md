@@ -95,7 +95,7 @@ Generating the capability profiles can take a long time to run, so we have inclu
 To fit a single system on its own — for exploratory work where you are not comparing systems — use `run_inference.py` instead. See the [Suitability README](Suitability/README.md#2-infer-capability-profiles) for details and for the annotation-preparation steps.
 
 ### estimate suitability
-Now that we have generated the capability profiles we can calculate how suitable a given model would be to a specific task or role. We also need an ability matrix containing the infomation about which capabilites are needed for a given role or task, we have again included a set ability matricies for you to use at `./Suitability/data/processed/ability_matrix_<domain>.csv` which contains the abilities for a variety of positions.
+Now that we have generated the capability profiles we can calculate how suitable a given model would be to a specific task or role. We also need an ability matrix containing the information about which capabilities are needed for a given role or task. We have again included a set of ability matrices for you to use: `./Suitability/data/processed/ability_matrix_combined.csv` pools all respondents, and `./Suitability/data/processed/ability_matrix_combined_domain_<DOMAIN>.csv` gives the per-domain matrices (`AOP`, `CMH`, `HSC`, `MMR`, `NDP`, `WL`, and `all`).
 ```bash
 python -m Suitability.scripts.run_suitability --agents <list of agent names> --idata-base <path to capability profiles> --cluster-map <path to cluster map json> --ability-matrix <Path to ability matrix>
 # or

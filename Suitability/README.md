@@ -31,7 +31,7 @@ The defaults are the production configuration described in [Suitability Scoring]
 
 An ability matrix encodes how important each cognitive capability is for each workforce task or role, derived from worker survey responses. Each respondent allocates 100 points across 5 of the 18 capabilities for each task they rate.
 
-Pre-built matrices for several workforce domains are provided at `Suitability/data/processed/ability_matrix_<domain>.csv`. To build your own from questionnaire data:
+Pre-built matrices are provided at `Suitability/data/processed/ability_matrix_combined.csv` (all respondents) and `Suitability/data/processed/ability_matrix_combined_domain_<DOMAIN>.csv` (per domain: `AOP`, `CMH`, `HSC`, `MMR`, `NDP`, `WL`, `all`). To build your own from questionnaire data:
 
 ```bash
 # All participants, all domains

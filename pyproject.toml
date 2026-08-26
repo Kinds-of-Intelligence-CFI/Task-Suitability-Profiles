@@ -1,7 +1,7 @@
 [project]
 name = "task-suitability-profiles"
 version = "0.1.0"
-description = "Add your description here"
+description = "Profiling AI systems and workplace tasks in a shared space of cognitive capabilities to estimate task suitability"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
