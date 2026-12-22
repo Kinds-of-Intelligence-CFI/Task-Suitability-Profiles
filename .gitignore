@@ -225,3 +225,8 @@ Benchmarks/Annotated_Benchmarks/INTUIT/battery_for_ai_clean.csv
 # arXiv / LaTeX submission artefacts
 *.zip
 *.bbl
+*.docx
+
+# Local journal drafts and independent Overleaf checkout
+/journal/
+/Artificial Intelligence/
