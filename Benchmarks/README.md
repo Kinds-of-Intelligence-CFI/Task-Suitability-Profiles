@@ -67,6 +67,8 @@ Annotations are written to `annotations.csv` within each benchmark's directory. 
 
 ## Evaluating a Model
 
+PlanBench now uses [deterministic replay and separate review flags](Annotated_Benchmarks/Plan_Bench/SCORING.md). Use the offline rescorer for historical logs.
+
 To evaluate a model across all benchmarks and produce a single results CSV:
 
 ```bash

@@ -66,6 +66,9 @@ def get_primary_score(sample: EvalSample) -> str:
         return ""
     first_scorer = next(iter(sample.scores))
     score = sample.scores[first_scorer]
+    info = getattr(score, "metadata", None) or {}
+    if info.get("scoring_version") == "replay_v1" and info.get("review"):
+        return ""
     return convert_score(score.value)
 
 
